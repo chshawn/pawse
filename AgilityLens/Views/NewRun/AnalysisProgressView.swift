@@ -17,6 +17,11 @@ struct AnalysisProgressView: View {
                 VStack(spacing: 8) {
                     Text("Analysis Failed")
                         .font(.title2.bold())
+                    if !viewModel.statusMessage.isEmpty {
+                        Text("Stage: \(viewModel.statusMessage)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
                     Text(error)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)

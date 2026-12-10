@@ -27,29 +27,20 @@ enum VideoCompressor {
     ) async throws -> URL {
         let asset = AVURLAsset(url: sourceURL)
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
-        guard let videoTrack = videoTracks.first else {
+        guard !videoTracks.isEmpty else {
             throw VideoCompressionError.missingVideoTrack
         }
 
-        let naturalSize = try await videoTrack.load(.naturalSize)
-        let transform = try await videoTrack.load(.preferredTransform)
-        let transformedSize = naturalSize.applying(transform)
-        let width = abs(transformedSize.width)
-        let height = abs(transformedSize.height)
-        let longestSide = max(width, height)
-
-        // AVAssetExportPreset1920x1080 transcodes video to H.264 <= 1080p and preserves the audio track as AAC in MP4.
-        // If the source is already <= 1080p, HighestQuality re-wraps/encodes cleanly to MP4 while keeping audio intact.
-        let preferredPreset: String = longestSide > 1920
-            ? AVAssetExportPreset1920x1080
-            : AVAssetExportPresetHighestQuality
-
+        // Always prefer AVAssetExportPreset1920x1080 when compatible so 1080p60/4K iPhone footage
+        // is compressed to a reasonable H.264 bitrate while keeping up to 1080p video + original AAC audio.
         let compatiblePresets = AVAssetExportSession.exportPresets(compatibleWith: asset)
         let chosenPreset: String
-        if compatiblePresets.contains(preferredPreset) {
-            chosenPreset = preferredPreset
-        } else if compatiblePresets.contains(AVAssetExportPreset1920x1080) {
+        if compatiblePresets.contains(AVAssetExportPreset1920x1080) {
             chosenPreset = AVAssetExportPreset1920x1080
+        } else if compatiblePresets.contains(AVAssetExportPreset1280x720) {
+            chosenPreset = AVAssetExportPreset1280x720
+        } else if compatiblePresets.contains(AVAssetExportPresetHighestQuality) {
+            chosenPreset = AVAssetExportPresetHighestQuality
         } else {
             chosenPreset = AVAssetExportPresetMediumQuality
         }

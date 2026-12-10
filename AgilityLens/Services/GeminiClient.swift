@@ -37,12 +37,15 @@ enum GeminiClientError: LocalizedError {
 
 final class GeminiClient: Sendable {
     private static let baseHost = "https://generativelanguage.googleapis.com"
+    private static let requestTimeoutSeconds: TimeInterval = 360
+    private static let resourceTimeoutSeconds: TimeInterval = 900
     private let session: URLSession
 
     init() {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 180
-        config.timeoutIntervalForResource = 600
+        config.timeoutIntervalForRequest = Self.requestTimeoutSeconds
+        config.timeoutIntervalForResource = Self.resourceTimeoutSeconds
+        config.waitsForConnectivity = true
         self.session = URLSession(configuration: config)
     }
 
@@ -162,7 +165,7 @@ final class GeminiClient: Sendable {
             throw GeminiClientError.invalidURL
         }
 
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, timeoutInterval: Self.requestTimeoutSeconds)
         request.httpMethod = "POST"
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         request.setValue("resumable", forHTTPHeaderField: "X-Goog-Upload-Protocol")
@@ -194,7 +197,7 @@ final class GeminiClient: Sendable {
         byteCount: Int64,
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws -> GeminiUploadedFile {
-        var request = URLRequest(url: uploadURL)
+        var request = URLRequest(url: uploadURL, timeoutInterval: Self.requestTimeoutSeconds)
         request.httpMethod = "POST"
         request.setValue("\(byteCount)", forHTTPHeaderField: "Content-Length")
         request.setValue("0", forHTTPHeaderField: "X-Goog-Upload-Offset")
@@ -229,7 +232,7 @@ final class GeminiClient: Sendable {
 
         let maxAttempts = 45
         for attempt in 0..<maxAttempts {
-            var request = URLRequest(url: url)
+            var request = URLRequest(url: url, timeoutInterval: Self.requestTimeoutSeconds)
             request.httpMethod = "GET"
             request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
 
@@ -332,7 +335,7 @@ final class GeminiClient: Sendable {
     // MARK: - Shared HTTP & JSON Helpers
 
     private func postJSON(url: URL, apiKey: String, body: [String: Any]) async throws -> Data {
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, timeoutInterval: Self.requestTimeoutSeconds)
         request.httpMethod = "POST"
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
