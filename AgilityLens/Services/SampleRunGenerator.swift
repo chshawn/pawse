@@ -4,7 +4,7 @@ import Foundation
 import UIKit
 
 enum SampleRunGenerator {
-    static let sampleVideoFilename = "agilitylens_sample_run_v1.mp4"
+    static let sampleVideoFilename = "pawse_sample_run_v1.mp4"
 
     private struct SampleObstacleSpec {
         let number: Int
@@ -331,7 +331,7 @@ enum SampleRunGenerator {
             .font: UIFont.systemFont(ofSize: 16, weight: .bold),
             .foregroundColor: UIColor.white
         ]
-        "AGILITYLENS • MOCK RUN PREVIEW".draw(at: CGPoint(x: 20, y: 16), withAttributes: titleAttrs)
+        "PAWSE • MOCK RUN PREVIEW".draw(at: CGPoint(x: 20, y: 16), withAttributes: titleAttrs)
 
         let timerAttrs: [NSAttributedString.Key: Any] = [
             .font: UIFont.monospacedDigitSystemFont(ofSize: 18, weight: .semibold),

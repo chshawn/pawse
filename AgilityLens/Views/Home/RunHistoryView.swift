@@ -18,7 +18,7 @@ struct RunHistoryView: View {
                     runsListView
                 }
             }
-            .navigationTitle("AgilityLens")
+            .navigationTitle("Pawse")
             .navigationDestination(for: AgilityRun.self) { run in
                 RunReviewView(run: run)
             }
