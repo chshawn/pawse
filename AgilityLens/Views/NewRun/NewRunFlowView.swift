@@ -96,6 +96,12 @@ struct NewRunFlowView: View {
                         .frame(maxHeight: 200)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                         .frame(maxWidth: .infinity)
+
+                    Picker("Camera Position on Map", selection: $viewModel.cameraViewpoint) {
+                        ForEach(CameraViewpoint.allCases) { viewpoint in
+                            Text(viewpoint.rawValue).tag(viewpoint)
+                        }
+                    }
                 }
 
                 if viewModel.isExtractingMap {

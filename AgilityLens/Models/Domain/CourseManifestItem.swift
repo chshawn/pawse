@@ -34,3 +34,28 @@ struct CourseManifestItem: Codable, Identifiable, Hashable, Sendable {
         try container.encode(notes, forKey: .notes)
     }
 }
+
+enum CameraViewpoint: String, Codable, CaseIterable, Identifiable, Sendable {
+    case auto = "Auto-detect"
+    case bottom = "Bottom Edge of Map"
+    case top = "Top Edge of Map"
+    case left = "Left Edge of Map"
+    case right = "Right Edge of Map"
+
+    var id: String { rawValue }
+
+    var promptDescription: String? {
+        switch self {
+        case .auto:
+            return nil
+        case .bottom:
+            return "The camera is filming from the BOTTOM edge of the course map looking UP toward the top edge (left on the map is left in the video)."
+        case .top:
+            return "The camera is filming from the TOP edge of the course map looking DOWN toward the bottom edge (map left/right are flipped 180° in the video)."
+        case .left:
+            return "The camera is filming from the LEFT edge of the course map looking RIGHT across the ring."
+        case .right:
+            return "The camera is filming from the RIGHT edge of the course map looking LEFT across the ring."
+        }
+    }
+}

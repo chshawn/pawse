@@ -42,6 +42,7 @@ final class NewRunViewModel {
     var mapJPEGData: Data?
     var mapPreviewImage: UIImage?
     var extractedManifest: [CourseManifestItem] = []
+    var cameraViewpoint: CameraViewpoint = .auto
     var isExtractingMap: Bool = false
     var showManifestReviewSheet: Bool = false
 
@@ -68,7 +69,7 @@ final class NewRunViewModel {
         do {
             guard let rawData = try await item.loadTransferable(type: Data.self),
                   let uiImage = UIImage(data: rawData),
-                  let jpeg = uiImage.jpegData(compressionQuality: 0.8) else {
+                  let jpeg = uiImage.jpegData(compressionQuality: 0.9) else {
                 errorMessage = "Could not load the selected course map image."
                 return
             }
@@ -110,6 +111,7 @@ final class NewRunViewModel {
         mapJPEGData = nil
         mapPreviewImage = nil
         extractedManifest = []
+        cameraViewpoint = .auto
         errorMessage = nil
     }
 
@@ -170,6 +172,7 @@ final class NewRunViewModel {
                 videoURL: compressedURL,
                 mapJPEGData: mapJPEGData,
                 verifiedManifest: manifestToSend,
+                cameraViewpoint: cameraViewpoint,
                 profile: profile,
                 apiKey: apiKey,
                 onUploadProgress: { [weak self] progress in

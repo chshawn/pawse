@@ -65,13 +65,21 @@ final class ObstacleResult {
         ConfidenceLevel(rawValue: confidenceRaw) ?? .medium
     }
 
-    /// Cycles the traffic-light override locally. If cycling back to the original AI status, clears the override flag.
-    func cycleOverride() {
-        let nextStatus = effectiveStatus.next
-        if nextStatus == aiStatus {
+    /// Explicitly sets a human review override. Clears the override flag if matching the AI's original call.
+    func setOverride(_ status: TrafficLightStatus) {
+        if status == aiStatus {
             userOverrideStatus = nil
         } else {
-            userOverrideStatus = nextStatus
+            userOverrideStatus = status
         }
+    }
+
+    func resetOverride() {
+        userOverrideStatus = nil
+    }
+
+    /// Cycles the traffic-light override locally. If cycling back to the original AI status, clears the override flag.
+    func cycleOverride() {
+        setOverride(effectiveStatus.next)
     }
 }

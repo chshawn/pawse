@@ -100,6 +100,7 @@ final class GeminiClient: Sendable {
         videoURL: URL,
         mapJPEGData: Data?,
         verifiedManifest: [CourseManifestItem]?,
+        cameraViewpoint: CameraViewpoint = .auto,
         profile: HandlerProfile,
         apiKey: String,
         onUploadProgress: @escaping @Sendable (Double) -> Void,
@@ -148,6 +149,7 @@ final class GeminiClient: Sendable {
             fileURI: activeFile.uri,
             mapJPEGData: mapJPEGData,
             verifiedManifest: verifiedManifest,
+            cameraViewpoint: cameraViewpoint,
             profile: profile,
             apiKey: apiKey
         )
@@ -276,6 +278,7 @@ final class GeminiClient: Sendable {
         fileURI: String,
         mapJPEGData: Data?,
         verifiedManifest: [CourseManifestItem]?,
+        cameraViewpoint: CameraViewpoint,
         profile: HandlerProfile,
         apiKey: String
     ) async throws -> RunAnalysisResponseDTO {
@@ -305,7 +308,11 @@ final class GeminiClient: Sendable {
         }
 
         parts.append([
-            "text": PromptBuilder.videoAnalysisUserPrompt(profile: profile, manifest: verifiedManifest)
+            "text": PromptBuilder.videoAnalysisUserPrompt(
+                profile: profile,
+                manifest: verifiedManifest,
+                cameraViewpoint: cameraViewpoint
+            )
         ])
 
         let payload: [String: Any] = [

@@ -8,7 +8,9 @@ enum PromptBuilder {
         For each obstacle provide:
         - number: the integer obstacle number on the map
         - obstacleType: concise agility obstacle name (e.g., "Wing Jump", "Curved Tunnel", "Dogwalk", "A-Frame", "Teeter", "12 Weave Poles", "Spread Jump", "Tire", "Broad Jump")
-        - notes: brief directional/handling note if visible on the map (e.g., "Wrap left", "Backside", "Tunnel discrimination", or empty string if standard)
+        - notes: spatial & directional context to distinguish visually identical jumps in video. Include:
+          (1) turn/approach from the previous obstacle (e.g., "Straight after #2 tunnel", "90° right turn after #4", "Backside wrap left"),
+          (2) approximate ring area & nearest unique landmark (e.g., "Top-left near A-Frame exit", "Parallel to weaves", "Center ring near tunnel mouth").
         Return strictly valid JSON matching the provided schema.
         """
     }
@@ -18,10 +20,16 @@ enum PromptBuilder {
         You are an international-level dog agility judge and competition handling coach.
         Analyze the provided agility run video (both visual frames and audio track) with precision.
 
+        Course-Map-to-Video Spatial Alignment (CRITICAL):
+        - Wing jumps look visually identical across an agility ring. Never match an isolated jump by appearance alone.
+        - Step 1 (Anchor on Landmarks): First locate visually unique landmark obstacles in the video (A-Frame, Dogwalk, Teeter, Weave Poles, Tunnels, Tire, Broad Jump, Start/Finish) and align them with the 2D course map to determine the camera's viewpoint and ring orientation.
+        - Step 2 (Track Continuous Trajectory): Follow the dog's continuous physical path, stride flow, and turn direction (left/right/straight/backside) from obstacle N-1 -> N -> N+1. Verify jumps using their position relative to neighboring unique landmarks, the dog's approach angle, and numbered obstacle cones if visible.
+        - Step 3 (Avoid False Wrong-Course Calls): Do NOT call a "red" wrong course on a jump just because another wing jump is visible nearby in the camera frame. Only call "red" for wrong course when the dog's continuous path clearly breaks the course sequence or takes an unmistakable off-course obstacle/tunnel entry. If camera perspective makes two adjacent jumps genuinely ambiguous, mark "orange" with "low" confidence and briefly explain the visual ambiguity so the handler can verify in slow motion.
+
         Traffic-Light Scoring Rules for Each Obstacle:
         - "green": Completed cleanly according to the ruleset and contact criteria.
-        - "orange": Potential fault or marginal execution (audible/visible bar knock or drop, borderline/missed contact yellow zone, weave pole pop/hesitation, slight refusal/check).
-        - "red": Clear fault, missed obstacle, refusal/run-out, wrong course, or wrong tunnel entry.
+        - "orange": Potential fault or marginal execution (audible/visible bar knock or drop, borderline/missed contact yellow zone, weave pole pop/hesitation, slight refusal/check, or low-confidence visual ambiguity).
+        - "red": Clear fault, missed obstacle, refusal/run-out, unmistakable wrong course, or wrong tunnel entry.
 
         Audio Analysis Requirements:
         - Listen closely to the audio track for bar drops/knocks, teeter bang/fly-off, and the timing of the handler's verbal cues relative to the dog's takeoff or commitment point.
@@ -34,7 +42,8 @@ enum PromptBuilder {
 
     static func videoAnalysisUserPrompt(
         profile: HandlerProfile,
-        manifest: [CourseManifestItem]?
+        manifest: [CourseManifestItem]?,
+        cameraViewpoint: CameraViewpoint = .auto
     ) -> String {
         var sections: [String] = []
 
@@ -52,12 +61,20 @@ enum PromptBuilder {
         }
         sections.append(profileText)
 
+        if let viewpointHint = cameraViewpoint.promptDescription {
+            sections.append("""
+            ### Camera Perspective on Course Map
+            \(viewpointHint)
+            Use this known camera orientation together with unique landmark obstacles (tunnels, contacts, weaves) to accurately project the 2D course map onto the video.
+            """)
+        }
+
         if let manifest, !manifest.isEmpty,
            let jsonData = try? JSONEncoder().encode(manifest),
            let jsonString = String(data: jsonData, encoding: .utf8) {
             sections.append("""
             ### Verified Course Obstacle Manifest (Ground Truth Sequence)
-            Use this handler-verified obstacle sequence (and the attached course map image if present) to score every obstacle in order and detect wrong courses, skipped obstacles, or wrong tunnel entries:
+            Use this handler-verified obstacle sequence and spatial notes (along with the attached course map image if present) to track the dog continuously from obstacle 1 to the finish:
             \(jsonString)
             """)
         } else {
