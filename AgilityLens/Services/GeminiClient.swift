@@ -35,6 +35,24 @@ enum GeminiClientError: LocalizedError {
     }
 }
 
+enum AnalysisPipelineStage: Int, CaseIterable, Sendable {
+    case compressing = 0
+    case uploading = 1
+    case indexing = 2
+    case analyzing = 3
+    case saving = 4
+
+    var title: String {
+        switch self {
+        case .compressing: return "Compress Video (1080p + Audio)"
+        case .uploading: return "Upload to Gemini"
+        case .indexing: return "Process & Index Video"
+        case .analyzing: return "AI Judging & Coaching"
+        case .saving: return "Save Run Report"
+        }
+    }
+}
+
 final class GeminiClient: Sendable {
     private static let baseHost = "https://generativelanguage.googleapis.com"
     private static let requestTimeoutSeconds: TimeInterval = 360
@@ -104,16 +122,17 @@ final class GeminiClient: Sendable {
         profile: HandlerProfile,
         apiKey: String,
         onUploadProgress: @escaping @Sendable (Double) -> Void,
-        onStageChange: @escaping @Sendable (String) -> Void
+        onStageChange: @escaping @Sendable (AnalysisPipelineStage, String) -> Void
     ) async throws -> RunAnalysisResponseDTO {
         guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw GeminiClientError.missingAPIKey
         }
 
         // 1. Start resumable upload session
-        onStageChange("Starting Gemini File API upload...")
+        onStageChange(.uploading, "Starting resumable upload...")
         let fileAttributes = try FileManager.default.attributesOfItem(atPath: videoURL.path)
         let fileSize = (fileAttributes[.size] as? NSNumber)?.int64Value ?? 0
+        let sizeMB = Double(fileSize) / (1024.0 * 1024.0)
 
         let uploadURL = try await startResumableUpload(
             displayName: videoURL.lastPathComponent,
@@ -123,7 +142,7 @@ final class GeminiClient: Sendable {
         )
 
         // 2. Stream MP4 bytes with progress tracking
-        onStageChange("Uploading compressed video...")
+        onStageChange(.uploading, String(format: "Uploading %.1f MB to Gemini...", sizeMB))
         let uploadedFile = try await uploadVideoBytes(
             uploadURL: uploadURL,
             fileURL: videoURL,
@@ -140,11 +159,11 @@ final class GeminiClient: Sendable {
         }
 
         // 3. Poll until state == ACTIVE
-        onStageChange("Waiting for Gemini video indexing...")
+        onStageChange(.indexing, "Indexing video frames & audio on Gemini...")
         let activeFile = try await pollFileUntilActive(fileName: uploadedFile.name, apiKey: apiKey)
 
         // 4. Run generateContent with videoMetadata.fps + responseSchema
-        onStageChange("Analyzing obstacles, audio cues & handling...")
+        onStageChange(.analyzing, "Judging obstacles, audio cues & handling...")
         return try await runVideoGenerateContent(
             fileURI: activeFile.uri,
             mapJPEGData: mapJPEGData,

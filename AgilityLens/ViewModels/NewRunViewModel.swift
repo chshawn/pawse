@@ -53,8 +53,13 @@ final class NewRunViewModel {
 
     // Step C: Pipeline Progress
     var isProcessing: Bool = false
+    var pipelineStage: AnalysisPipelineStage = .compressing
     var statusMessage: String = ""
+    var compressionProgress: Double = 0.0
     var uploadProgress: Double = 0.0
+    var analysisStartTime: Date?
+    var activeModelName: String = ""
+    var activeFPS: Int = 5
     var errorMessage: String?
 
     private let geminiClient = GeminiClient()
@@ -142,24 +147,56 @@ final class NewRunViewModel {
             return nil
         }
 
+        let profile = HandlerProfile.load()
         step = .analyzing
         isProcessing = true
+        pipelineStage = .compressing
+        compressionProgress = 0.0
         uploadProgress = 0.0
+        analysisStartTime = Date()
+        activeModelName = profile.selectedModel.rawValue
+        activeFPS = Int(profile.videoFPS.rounded())
         errorMessage = nil
-        defer { isProcessing = false }
 
-        let profile = HandlerProfile.load()
+        // Keep the screen awake so auto-lock doesn't interrupt long uploads/analysis.
+        UIApplication.shared.isIdleTimerDisabled = true
+
+        // Request a background execution grace window in case the user switches apps or manually locks the phone.
+        var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "PawseVideoAnalysis") {
+            if backgroundTaskID != .invalid {
+                UIApplication.shared.endBackgroundTask(backgroundTaskID)
+                backgroundTaskID = .invalid
+            }
+        }
+
+        defer {
+            isProcessing = false
+            UIApplication.shared.isIdleTimerDisabled = false
+            if backgroundTaskID != .invalid {
+                UIApplication.shared.endBackgroundTask(backgroundTaskID)
+                backgroundTaskID = .invalid
+            }
+        }
+
         let videoRelativePath = MediaStorageService.newVideoRelativePath()
         let compressedURL = MediaStorageService.url(forRelativePath: videoRelativePath)
         var savedMapRelativePath: String?
 
         do {
             // 1. Compress locally to <=1080p H.264/MP4 preserving audio
-            statusMessage = "Compressing video to 1080p MP4 (preserving audio)..."
+            pipelineStage = .compressing
+            statusMessage = "Compressing to 1080p MP4 (preserving audio)..."
             _ = try await VideoCompressor.compressTo1080pMP4(
                 sourceURL: sourceVideoURL,
-                destinationURL: compressedURL
+                destinationURL: compressedURL,
+                onProgress: { [weak self] progress in
+                    Task { @MainActor [weak self] in
+                        self?.compressionProgress = progress
+                    }
+                }
             )
+            compressionProgress = 1.0
 
             // Save optional map image locally
             if let mapJPEGData {
@@ -180,14 +217,16 @@ final class NewRunViewModel {
                         self?.uploadProgress = progress
                     }
                 },
-                onStageChange: { [weak self] stage in
+                onStageChange: { [weak self] stage, message in
                     Task { @MainActor [weak self] in
-                        self?.statusMessage = stage
+                        self?.pipelineStage = stage
+                        self?.statusMessage = message
                     }
                 }
             )
 
             // 3. Persist into SwiftData
+            pipelineStage = .saving
             statusMessage = "Saving run report..."
             let title = runTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? "\(profile.dogName.isEmpty ? "Agility" : profile.dogName) • \(profile.ruleset.rawValue) Run"
@@ -236,10 +275,13 @@ final class NewRunViewModel {
 
             // Remove temporary picked file
             try? FileManager.default.removeItem(at: sourceVideoURL)
+
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
             return run
         } catch {
             MediaStorageService.deleteFile(relativePath: videoRelativePath)
             MediaStorageService.deleteFile(relativePath: savedMapRelativePath)
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
             errorMessage = error.localizedDescription
             return nil
         }

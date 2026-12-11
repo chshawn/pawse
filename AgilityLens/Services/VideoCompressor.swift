@@ -23,7 +23,8 @@ enum VideoCompressor {
     /// (critical for hearing bar drops and verbal cue timing).
     static func compressTo1080pMP4(
         sourceURL: URL,
-        destinationURL: URL
+        destinationURL: URL,
+        onProgress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> URL {
         let asset = AVURLAsset(url: sourceURL)
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
@@ -55,8 +56,20 @@ enum VideoCompressor {
 
         exportSession.shouldOptimizeForNetworkUse = true
 
+        let progressTask: Task<Void, Never>? = onProgress.map { callback in
+            Task {
+                for await state in exportSession.states(updateInterval: 0.2) {
+                    if case .exporting(let progress) = state {
+                        callback(min(1.0, max(0.0, progress.fractionCompleted)))
+                    }
+                }
+            }
+        }
+        defer { progressTask?.cancel() }
+
         do {
             try await exportSession.export(to: destinationURL, as: .mp4)
+            onProgress?(1.0)
         } catch {
             throw VideoCompressionError.exportFailed(error.localizedDescription)
         }
