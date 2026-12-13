@@ -1,31 +1,41 @@
 import PhotosUI
 import SwiftData
 import SwiftUI
+import UIKit
 
 struct NewRunFlowView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(ActiveAnalysisManager.self) private var analysisManager
+    @Query(sort: \SavedCourse.createdAt, order: .reverse) private var savedCourses: [SavedCourse]
 
     @State private var viewModel = NewRunViewModel()
+    @State private var showAddCourseSheet = false
+
     let onRunCreated: (AgilityRun) -> Void
 
     var body: some View {
         NavigationStack {
             Group {
                 switch viewModel.step {
-                case .courseMap:
-                    courseMapStepView
+                case .courseAndContext:
+                    courseAndContextStepView
                 case .videoSelection:
                     videoSelectionStepView
                 case .analyzing:
                     AnalysisProgressView(
-                        viewModel: viewModel,
+                        analysisManager: analysisManager,
                         onRetry: {
-                            Task { await runAnalysis() }
+                            analysisManager.retryLast(modelContext: modelContext) { run in
+                                onRunCreated(run)
+                            }
                         },
                         onBack: {
-                            viewModel.errorMessage = nil
+                            analysisManager.clearError()
                             viewModel.step = .videoSelection
+                        },
+                        onRunInBackground: {
+                            dismiss()
                         }
                     )
                 }
@@ -34,29 +44,30 @@ struct NewRunFlowView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if !viewModel.isProcessing {
-                        Button("Cancel") { dismiss() }
+                    Button(viewModel.step == .analyzing && analysisManager.isRunning ? "Hide" : "Cancel") {
+                        dismiss()
                     }
                 }
             }
-            .sheet(isPresented: $viewModel.showManifestReviewSheet) {
-                ManifestReviewSheet(items: $viewModel.extractedManifest)
+            .sheet(isPresented: $showAddCourseSheet) {
+                AddCourseSheet { savedCourse in
+                    viewModel.selectCourse(savedCourse)
+                }
             }
         }
-        .interactiveDismissDisabled(viewModel.isProcessing)
     }
 
     private var navigationTitle: String {
         switch viewModel.step {
-        case .courseMap: return "Step 1: Course Map"
+        case .courseAndContext: return "Step 1: Course & Context"
         case .videoSelection: return "Step 2: Run Video"
         case .analyzing: return "Step 3: Analysis"
         }
     }
 
-    // MARK: - Step A: Optional Course Map
+    // MARK: - Step 1: Saved Course + Partial Scope + Context
 
-    private var courseMapStepView: some View {
+    private var courseAndContextStepView: some View {
         Form {
             if !viewModel.hasAPIKey {
                 Section {
@@ -69,81 +80,112 @@ struct NewRunFlowView: View {
                 }
             }
 
-            Section {
-                TextField("Run Title (optional, e.g. Sunday JWW)", text: $viewModel.runTitle)
-            } header: {
-                Text("Run Info")
+            Section("Run Info") {
+                TextField("Run Title (optional, e.g. Kip — Attempt 2)", text: $viewModel.runTitle)
             }
 
             Section {
-                PhotosPicker(
-                    selection: $viewModel.selectedMapPhotoItem,
-                    matching: .images
-                ) {
-                    Label(
-                        viewModel.mapPreviewImage == nil ? "Select Course Map Photo" : "Replace Course Map Photo",
-                        systemImage: "map.fill"
-                    )
-                }
-                .onChange(of: viewModel.selectedMapPhotoItem) { _, _ in
-                    Task { await viewModel.handleMapPhotoSelection() }
-                }
-
-                if let preview = viewModel.mapPreviewImage {
-                    Image(uiImage: preview)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxHeight: 200)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .frame(maxWidth: .infinity)
-
-                    Picker("Camera Position on Map", selection: $viewModel.cameraViewpoint) {
-                        ForEach(CameraViewpoint.allCases) { viewpoint in
-                            Text(viewpoint.rawValue).tag(viewpoint)
+                // Option: No course map
+                Button {
+                    viewModel.selectCourse(nil)
+                } label: {
+                    HStack {
+                        Label("No Course Map (Auto-detect)", systemImage: "sparkles")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        if viewModel.selectedCourse == nil {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.tint)
                         }
                     }
                 }
 
-                if viewModel.isExtractingMap {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Reading obstacle numbers with Gemini...")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                if !viewModel.extractedManifest.isEmpty {
+                // Saved reusable courses
+                ForEach(savedCourses) { course in
                     Button {
-                        viewModel.showManifestReviewSheet = true
+                        viewModel.selectCourse(course)
                     } label: {
-                        HStack {
-                            Label("Review Extracted Obstacles (\(viewModel.extractedManifest.count))", systemImage: "checklist")
+                        HStack(spacing: 10) {
+                            if let data = course.loadMapJPEGData(), let uiImage = UIImage(data: data) {
+                                Image(uiImage: uiImage)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 40, height: 40)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(course.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Text("\(course.obstacleCount) obstacles")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                             Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
+                            if viewModel.selectedCourse?.id == course.id {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(.tint)
+                            }
                         }
                     }
                 }
 
-                if viewModel.mapPreviewImage != nil {
-                    Button("Remove Course Map", role: .destructive) {
-                        viewModel.clearCourseMap()
-                    }
+                Button {
+                    showAddCourseSheet = true
+                } label: {
+                    Label("Add New Course Map...", systemImage: "plus.circle.fill")
                 }
             } header: {
-                Text("Optional Course Map (Pass 1)")
+                Text("Course Map (Reusable)")
             } footer: {
-                Text("Uploading a course map lets Gemini extract the exact obstacle sequence first so you can verify numbers before video analysis. You can also skip this step.")
+                Text("Upload a course map once and reuse it across multiple dogs, handlers, or practice reps without re-uploading.")
             }
 
-            if let error = viewModel.errorMessage {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.red)
+            // Camera angle + Partial course range when a course is selected
+            if let selectedCourse = viewModel.selectedCourse {
+                Section("Course Options") {
+                    Picker("Camera Position on Map", selection: $viewModel.cameraViewpoint) {
+                        ForEach(CameraViewpoint.allCases) { vp in
+                            Text(vp.rawValue).tag(vp)
+                        }
+                    }
+
+                    if !viewModel.availableObstacleNumbers.isEmpty {
+                        Toggle("Partial Course / Sequence Only", isOn: $viewModel.isPartialCourse)
+
+                        if viewModel.isPartialCourse {
+                            Picker("Start Obstacle", selection: $viewModel.startObstacleNumber) {
+                                ForEach(viewModel.availableObstacleNumbers, id: \.self) { num in
+                                    Text("#\(num) \(obstacleName(for: num, in: selectedCourse))").tag(num)
+                                }
+                            }
+                            .onChange(of: viewModel.startObstacleNumber) { _, newStart in
+                                if viewModel.endObstacleNumber < newStart {
+                                    viewModel.endObstacleNumber = newStart
+                                }
+                            }
+
+                            Picker("End Obstacle", selection: $viewModel.endObstacleNumber) {
+                                ForEach(viewModel.availableObstacleNumbers.filter { $0 >= viewModel.startObstacleNumber }, id: \.self) { num in
+                                    Text("#\(num) \(obstacleName(for: num, in: selectedCourse))").tag(num)
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+
+            Section {
+                TextField(
+                    "e.g. Practicing obstacles 7–12 only, working on rear cross before weave entry...",
+                    text: $viewModel.runContextNotes,
+                    axis: .vertical
+                )
+                .lineLimit(2...4)
+            } header: {
+                Text("Run Context / Focus (Optional)")
+            } footer: {
+                Text("Tell Pawse if this is a partial sequence, a second attempt, or a specific handling move you want feedback on.")
             }
 
             Section {
@@ -151,19 +193,18 @@ struct NewRunFlowView: View {
                     viewModel.errorMessage = nil
                     viewModel.step = .videoSelection
                 } label: {
-                    Text(viewModel.mapPreviewImage == nil ? "Skip Map & Pick Video" : "Continue to Run Video")
+                    Text("Continue to Run Video")
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(viewModel.isExtractingMap)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
             }
         }
     }
 
-    // MARK: - Step B: Video Selection
+    // MARK: - Step 2: Video Selection
 
     private var videoSelectionStepView: some View {
         let profile = HandlerProfile.load()
@@ -198,20 +239,24 @@ struct NewRunFlowView: View {
             } header: {
                 Text("Run Video")
             } footer: {
-                Text("Videos are downscaled locally to max 1080p H.264/MP4 while preserving the original audio track for bar-drop and verbal-cue analysis.")
+                Text("Videos are compressed locally to 1080p H.264/MP4 with original audio, then uploaded in the background so you can switch apps or lock your iPhone.")
             }
 
             Section("Analysis Configuration") {
+                LabeledContent("Course", value: viewModel.selectedCourse?.name ?? "None")
+                LabeledContent("Scope", value: viewModel.scopeSummaryText)
                 LabeledContent("Model", value: profile.selectedModel.rawValue)
                 LabeledContent("Sampling Rate", value: "\(Int(profile.videoFPS)) FPS")
                 LabeledContent("Ruleset", value: profile.ruleset.rawValue)
-                LabeledContent("Contacts", value: profile.contactCriteria.rawValue)
-                LabeledContent(
-                    "Course Manifest",
-                    value: viewModel.extractedManifest.isEmpty
-                        ? "Auto-detect from video"
-                        : "\(viewModel.extractedManifest.count) verified obstacles"
-                )
+                if !viewModel.runContextNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Run Context")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(viewModel.runContextNotes)
+                            .font(.subheadline)
+                    }
+                }
             }
 
             if let error = viewModel.errorMessage {
@@ -222,21 +267,34 @@ struct NewRunFlowView: View {
                 }
             }
 
+            if analysisManager.isRunning {
+                Section {
+                    Label("Another run is currently analyzing in the background. Wait for it to finish before starting a new one.", systemImage: "clock.arrow.circlepath")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+
             Section {
                 Button {
-                    Task { await runAnalysis() }
+                    startAnalysis()
                 } label: {
                     Label("Analyze Run with Gemini", systemImage: "sparkles")
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(viewModel.sourceVideoURL == nil || viewModel.isLoadingVideoItem || !viewModel.hasAPIKey)
+                .disabled(
+                    viewModel.sourceVideoURL == nil
+                        || viewModel.isLoadingVideoItem
+                        || !viewModel.hasAPIKey
+                        || analysisManager.isRunning
+                )
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
 
-                Button("Back to Course Map") {
-                    viewModel.step = .courseMap
+                Button("Back to Course & Context") {
+                    viewModel.step = .courseAndContext
                 }
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
@@ -244,8 +302,14 @@ struct NewRunFlowView: View {
         }
     }
 
-    private func runAnalysis() async {
-        if let createdRun = await viewModel.startFullAnalysis(context: modelContext) {
+    private func obstacleName(for number: Int, in course: SavedCourse) -> String {
+        course.manifest.first(where: { $0.number == number })?.obstacleType ?? ""
+    }
+
+    private func startAnalysis() {
+        guard let request = viewModel.buildJobRequest() else { return }
+        viewModel.step = .analyzing
+        analysisManager.startAnalysis(request: request, modelContext: modelContext) { createdRun in
             onRunCreated(createdRun)
         }
     }

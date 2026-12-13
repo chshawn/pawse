@@ -1,9 +1,10 @@
 import SwiftUI
 
 struct AnalysisProgressView: View {
-    @Bindable var viewModel: NewRunViewModel
+    @Bindable var analysisManager: ActiveAnalysisManager
     let onRetry: () -> Void
     let onBack: () -> Void
+    let onRunInBackground: () -> Void
 
     private let displayStages: [AnalysisPipelineStage] = [
         .compressing,
@@ -14,7 +15,7 @@ struct AnalysisProgressView: View {
 
     var body: some View {
         VStack(spacing: 24) {
-            if let error = viewModel.errorMessage {
+            if let error = analysisManager.errorMessage {
                 Spacer()
                 errorView(error: error)
                 Spacer()
@@ -36,8 +37,8 @@ struct AnalysisProgressView: View {
             VStack(spacing: 8) {
                 Text("Analysis Failed")
                     .font(.title2.bold())
-                if !viewModel.statusMessage.isEmpty {
-                    Text("Stage: \(viewModel.statusMessage)")
+                if !analysisManager.statusMessage.isEmpty {
+                    Text("Stage: \(analysisManager.statusMessage)")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
@@ -58,24 +59,25 @@ struct AnalysisProgressView: View {
     }
 
     private var activeProgressView: some View {
-        VStack(spacing: 22) {
+        VStack(spacing: 20) {
             // Header + Live Elapsed Timer
             VStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.large)
-                    .padding(.top, 12)
+                    .padding(.top, 8)
 
-                Text("Analyzing Run")
-                    .font(.title2.bold())
+                Text(analysisManager.activeJobTitle.isEmpty ? "Analyzing Run" : analysisManager.activeJobTitle)
+                    .font(.title3.bold())
+                    .multilineTextAlignment(.center)
 
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let elapsed = max(0, Int(context.date.timeIntervalSince(viewModel.analysisStartTime ?? context.date)))
+                    let elapsed = max(0, Int(context.date.timeIntervalSince(analysisManager.startTime ?? context.date)))
                     HStack(spacing: 8) {
                         Label(formatElapsed(elapsed), systemImage: "clock")
                         Text("•")
-                        Text(viewModel.activeModelName)
+                        Text(analysisManager.activeModelName)
                         Text("•")
-                        Text("\(viewModel.activeFPS) FPS")
+                        Text("\(analysisManager.activeFPS) FPS")
                     }
                     .font(.caption.monospacedDigit().weight(.medium))
                     .foregroundStyle(.secondary)
@@ -93,26 +95,36 @@ struct AnalysisProgressView: View {
 
             Spacer()
 
-            // Screen Awake / Background Info Banner
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "sun.max.fill")
-                    .foregroundStyle(.orange)
-                    .font(.subheadline)
-                Text("Screen stays awake while analyzing so iOS won't interrupt the run. Typical runs take 30–90 seconds.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            // Background-capable info banner + Continue in Background button
+            VStack(spacing: 12) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "lock.open.display")
+                        .foregroundStyle(.tint)
+                        .font(.subheadline)
+                    Text("Upload and AI analysis run in the background — you can safely switch apps or lock your iPhone once compression finishes. We'll notify you when it's ready.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+
+                Button(action: onRunInBackground) {
+                    Label("Continue in Background", systemImage: "arrow.down.right.and.arrow.up.left")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.bordered)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
         }
     }
 
     @ViewBuilder
     private func stageRow(for stage: AnalysisPipelineStage) -> some View {
-        let isCompleted = viewModel.pipelineStage.rawValue > stage.rawValue
-        let isActive = viewModel.pipelineStage == stage
+        let isCompleted = analysisManager.pipelineStage.rawValue > stage.rawValue
+        let isActive = analysisManager.pipelineStage == stage
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
@@ -148,8 +160,8 @@ struct AnalysisProgressView: View {
             }
 
             if isActive {
-                if !viewModel.statusMessage.isEmpty {
-                    Text(viewModel.statusMessage)
+                if !analysisManager.statusMessage.isEmpty {
+                    Text(analysisManager.statusMessage)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.leading, 32)
@@ -167,9 +179,9 @@ struct AnalysisProgressView: View {
     private func activePercentage(for stage: AnalysisPipelineStage) -> Double? {
         switch stage {
         case .compressing:
-            return viewModel.compressionProgress
+            return analysisManager.compressionProgress
         case .uploading:
-            return viewModel.uploadProgress
+            return analysisManager.uploadProgress
         default:
             return nil
         }

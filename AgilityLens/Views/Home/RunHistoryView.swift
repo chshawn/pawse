@@ -3,16 +3,18 @@ import SwiftUI
 
 struct RunHistoryView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(ActiveAnalysisManager.self) private var analysisManager
     @Query(sort: \AgilityRun.createdAt, order: .reverse) private var runs: [AgilityRun]
 
     @State private var viewModel = RunHistoryViewModel()
     @State private var navigationPath = NavigationPath()
     @State private var showNewRunSheet = false
+    @State private var showActiveProgressSheet = false
 
     var body: some View {
         NavigationStack(path: $navigationPath) {
             Group {
-                if runs.isEmpty {
+                if runs.isEmpty && !analysisManager.isRunning && analysisManager.errorMessage == nil {
                     emptyStateView
                 } else {
                     runsListView
@@ -29,12 +31,40 @@ struct RunHistoryView: View {
                     } label: {
                         Label("New Run", systemImage: "plus.circle.fill")
                     }
+                    .disabled(analysisManager.isRunning)
                 }
             }
             .sheet(isPresented: $showNewRunSheet) {
                 NewRunFlowView { createdRun in
                     showNewRunSheet = false
                     navigationPath.append(createdRun)
+                }
+            }
+            .sheet(isPresented: $showActiveProgressSheet) {
+                NavigationStack {
+                    AnalysisProgressView(
+                        analysisManager: analysisManager,
+                        onRetry: {
+                            analysisManager.retryLast(modelContext: modelContext) { run in
+                                showActiveProgressSheet = false
+                                navigationPath.append(run)
+                            }
+                        },
+                        onBack: {
+                            analysisManager.clearError()
+                            showActiveProgressSheet = false
+                        },
+                        onRunInBackground: {
+                            showActiveProgressSheet = false
+                        }
+                    )
+                    .navigationTitle("Active Analysis")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Hide") { showActiveProgressSheet = false }
+                        }
+                    }
                 }
             }
             .alert("Error", isPresented: Binding(
@@ -59,7 +89,7 @@ struct RunHistoryView: View {
                 VStack(spacing: 8) {
                     Text("Ready to Analyze a Run")
                         .font(.title2.bold())
-                    Text("Upload an agility run video (and optional course map) for obstacle-by-obstacle traffic-light scoring and competition handling feedback.")
+                    Text("Save a course map once in Courses, then analyze full or partial runs with obstacle-by-obstacle traffic-light scoring and competition handling feedback.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -108,6 +138,17 @@ struct RunHistoryView: View {
 
     private var runsListView: some View {
         List {
+            if analysisManager.isRunning || analysisManager.errorMessage != nil {
+                Section("Background Analysis") {
+                    Button {
+                        showActiveProgressSheet = true
+                    } label: {
+                        activeAnalysisBanner
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
             Section {
                 Button {
                     Task {
@@ -132,18 +173,60 @@ struct RunHistoryView: View {
                 .disabled(viewModel.isLoadingSample)
             }
 
-            Section("Run History") {
-                ForEach(runs) { run in
-                    NavigationLink(value: run) {
-                        RunRowView(run: run)
+            if !runs.isEmpty {
+                Section("Run History") {
+                    ForEach(runs) { run in
+                        NavigationLink(value: run) {
+                            RunRowView(run: run)
+                        }
                     }
-                }
-                .onDelete { indexSet in
-                    let toDelete = indexSet.map { runs[$0] }
-                    viewModel.deleteRuns(toDelete, context: modelContext)
+                    .onDelete { indexSet in
+                        let toDelete = indexSet.map { runs[$0] }
+                        viewModel.deleteRuns(toDelete, context: modelContext)
+                    }
                 }
             }
         }
         .listStyle(.insetGrouped)
+    }
+
+    private var activeAnalysisBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                if analysisManager.errorMessage != nil {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(analysisManager.activeJobTitle.isEmpty ? "Analyzing Run..." : analysisManager.activeJobTitle)
+                        .font(.subheadline.weight(.semibold))
+                    Text(analysisManager.errorMessage ?? analysisManager.statusMessage)
+                        .font(.caption)
+                        .foregroundStyle(analysisManager.errorMessage != nil ? .red : .secondary)
+                        .lineLimit(2)
+                }
+
+                Spacer()
+
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+
+            if analysisManager.isRunning {
+                if analysisManager.pipelineStage == .compressing {
+                    ProgressView(value: analysisManager.compressionProgress)
+                        .progressViewStyle(.linear)
+                } else if analysisManager.pipelineStage == .uploading {
+                    ProgressView(value: analysisManager.uploadProgress)
+                        .progressViewStyle(.linear)
+                }
+            }
+        }
+        .padding(.vertical, 4)
     }
 }

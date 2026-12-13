@@ -27,9 +27,15 @@ final class RunHistoryViewModel {
     }
 
     func deleteRuns(_ runs: [AgilityRun], context: ModelContext) {
+        // Keep map images that belong to any SavedCourse so deleting a run never breaks a saved course.
+        let savedCourses = (try? context.fetch(FetchDescriptor<SavedCourse>())) ?? []
+        let protectedMapPaths = Set(savedCourses.map(\.mapImageRelativePath))
+
         for run in runs {
             MediaStorageService.deleteFile(relativePath: run.videoRelativePath)
-            MediaStorageService.deleteFile(relativePath: run.mapImageRelativePath)
+            if let mapPath = run.mapImageRelativePath, !protectedMapPaths.contains(mapPath) {
+                MediaStorageService.deleteFile(relativePath: mapPath)
+            }
             context.delete(run)
         }
         try? context.save()

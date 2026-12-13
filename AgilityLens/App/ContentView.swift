@@ -7,6 +7,10 @@ struct ContentView: View {
                 RunHistoryView()
             }
 
+            Tab("Courses", systemImage: "map") {
+                CoursesLibraryView()
+            }
+
             Tab("Settings", systemImage: "gearshape.fill") {
                 SettingsView()
             }

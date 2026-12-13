@@ -119,6 +119,8 @@ final class GeminiClient: Sendable {
         mapJPEGData: Data?,
         verifiedManifest: [CourseManifestItem]?,
         cameraViewpoint: CameraViewpoint = .auto,
+        obstacleRange: ClosedRange<Int>? = nil,
+        runContextNotes: String = "",
         profile: HandlerProfile,
         apiKey: String,
         onUploadProgress: @escaping @Sendable (Double) -> Void,
@@ -141,7 +143,7 @@ final class GeminiClient: Sendable {
             apiKey: apiKey
         )
 
-        // 2. Stream MP4 bytes with progress tracking
+        // 2. Stream MP4 bytes via background URLSession (survives screen lock & app switching)
         onStageChange(.uploading, String(format: "Uploading %.1f MB to Gemini...", sizeMB))
         let uploadedFile = try await uploadVideoBytes(
             uploadURL: uploadURL,
@@ -162,13 +164,15 @@ final class GeminiClient: Sendable {
         onStageChange(.indexing, "Indexing video frames & audio on Gemini...")
         let activeFile = try await pollFileUntilActive(fileName: uploadedFile.name, apiKey: apiKey)
 
-        // 4. Run generateContent with videoMetadata.fps + responseSchema
+        // 4. Run generateContent via background URLSession (survives screen lock & app switching)
         onStageChange(.analyzing, "Judging obstacles, audio cues & handling...")
         return try await runVideoGenerateContent(
             fileURI: activeFile.uri,
             mapJPEGData: mapJPEGData,
             verifiedManifest: verifiedManifest,
             cameraViewpoint: cameraViewpoint,
+            obstacleRange: obstacleRange,
+            runContextNotes: runContextNotes,
             profile: profile,
             apiKey: apiKey
         )
@@ -224,10 +228,14 @@ final class GeminiClient: Sendable {
         request.setValue("0", forHTTPHeaderField: "X-Goog-Upload-Offset")
         request.setValue("upload, finalize", forHTTPHeaderField: "X-Goog-Upload-Command")
 
-        let delegate = UploadProgressDelegate(onProgress: onProgress)
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await session.upload(for: request, fromFile: fileURL, delegate: delegate)
+            (data, response) = try await BackgroundURLSessionManager.shared.uploadFile(
+                request: request,
+                fileURL: fileURL,
+                deleteFileOnCompletion: false,
+                onProgress: onProgress
+            )
         } catch {
             throw GeminiClientError.networkError(error.localizedDescription)
         }
@@ -298,6 +306,8 @@ final class GeminiClient: Sendable {
         mapJPEGData: Data?,
         verifiedManifest: [CourseManifestItem]?,
         cameraViewpoint: CameraViewpoint,
+        obstacleRange: ClosedRange<Int>?,
+        runContextNotes: String,
         profile: HandlerProfile,
         apiKey: String
     ) async throws -> RunAnalysisResponseDTO {
@@ -330,7 +340,9 @@ final class GeminiClient: Sendable {
             "text": PromptBuilder.videoAnalysisUserPrompt(
                 profile: profile,
                 manifest: verifiedManifest,
-                cameraViewpoint: cameraViewpoint
+                cameraViewpoint: cameraViewpoint,
+                obstacleRange: obstacleRange,
+                runContextNotes: runContextNotes
             )
         ])
 
@@ -353,7 +365,7 @@ final class GeminiClient: Sendable {
             ]
         ]
 
-        let responseData = try await postJSON(url: url, apiKey: apiKey, body: payload)
+        let responseData = try await postJSONInBackground(url: url, apiKey: apiKey, body: payload)
         let text = try extractTextFromGenerateContent(data: responseData)
         return try decodeStructuredJSON(text)
     }
@@ -368,6 +380,27 @@ final class GeminiClient: Sendable {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, response) = try await performDataRequest(request)
+        try validateHTTPResponse(response, data: data)
+        return data
+    }
+
+    private func postJSONInBackground(url: URL, apiKey: String, body: [String: Any]) async throws -> Data {
+        var request = URLRequest(url: url, timeoutInterval: Self.requestTimeoutSeconds)
+        request.httpMethod = "POST"
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let jsonData = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await BackgroundURLSessionManager.shared.postJSONInBackground(
+                request: request,
+                jsonData: jsonData
+            )
+        } catch {
+            throw GeminiClientError.networkError(error.localizedDescription)
+        }
+
         try validateHTTPResponse(response, data: data)
         return data
     }

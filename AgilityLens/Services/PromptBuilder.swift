@@ -26,6 +26,9 @@ enum PromptBuilder {
         - Step 2 (Track Continuous Trajectory): Follow the dog's continuous physical path, stride flow, and turn direction (left/right/straight/backside) from obstacle N-1 -> N -> N+1. Verify jumps using their position relative to neighboring unique landmarks, the dog's approach angle, and numbered obstacle cones if visible.
         - Step 3 (Avoid False Wrong-Course Calls): Do NOT call a "red" wrong course on a jump just because another wing jump is visible nearby in the camera frame. Only call "red" for wrong course when the dog's continuous path clearly breaks the course sequence or takes an unmistakable off-course obstacle/tunnel entry. If camera perspective makes two adjacent jumps genuinely ambiguous, mark "orange" with "low" confidence and briefly explain the visual ambiguity so the handler can verify in slow motion.
 
+        Partial Course / Training Sequence Runs:
+        - If the user specifies a partial obstacle range (e.g., obstacles #7–#12 only) or training context, evaluate ONLY the requested obstacles using their original course map numbers. NEVER mark obstacles outside the specified range as missed or red faults.
+
         Traffic-Light Scoring Rules for Each Obstacle:
         - "green": Completed cleanly according to the ruleset and contact criteria.
         - "orange": Potential fault or marginal execution (audible/visible bar knock or drop, borderline/missed contact yellow zone, weave pole pop/hesitation, slight refusal/check, or low-confidence visual ambiguity).
@@ -43,7 +46,9 @@ enum PromptBuilder {
     static func videoAnalysisUserPrompt(
         profile: HandlerProfile,
         manifest: [CourseManifestItem]?,
-        cameraViewpoint: CameraViewpoint = .auto
+        cameraViewpoint: CameraViewpoint = .auto,
+        obstacleRange: ClosedRange<Int>? = nil,
+        runContextNotes: String = ""
     ) -> String {
         var sections: [String] = []
 
@@ -61,6 +66,26 @@ enum PromptBuilder {
         }
         sections.append(profileText)
 
+        let trimmedContext = runContextNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = obstacleRange {
+            var scopeText = """
+            ### Partial Course Scope (IMPORTANT)
+            This run covers ONLY obstacles #\(range.lowerBound) through #\(range.upperBound) from the course map.
+            - Score ONLY obstacles #\(range.lowerBound)–#\(range.upperBound) using their original course map `sequenceNumber` values (\(range.lowerBound)...\(range.upperBound)).
+            - Do NOT include or penalize obstacles before #\(range.lowerBound) or after #\(range.upperBound).
+            """
+            if !trimmedContext.isEmpty {
+                scopeText += "\n- Handler Context / Focus: \(trimmedContext)"
+            }
+            sections.append(scopeText)
+        } else if !trimmedContext.isEmpty {
+            sections.append("""
+            ### Handler Run Context & Focus
+            \(trimmedContext)
+            Take this context into account when scoring obstacles and tailoring coaching feedback.
+            """)
+        }
+
         if let viewpointHint = cameraViewpoint.promptDescription {
             sections.append("""
             ### Camera Perspective on Course Map
@@ -69,14 +94,23 @@ enum PromptBuilder {
             """)
         }
 
-        if let manifest, !manifest.isEmpty,
-           let jsonData = try? JSONEncoder().encode(manifest),
-           let jsonString = String(data: jsonData, encoding: .utf8) {
-            sections.append("""
-            ### Verified Course Obstacle Manifest (Ground Truth Sequence)
-            Use this handler-verified obstacle sequence and spatial notes (along with the attached course map image if present) to track the dog continuously from obstacle 1 to the finish:
-            \(jsonString)
-            """)
+        if let manifest, !manifest.isEmpty {
+            let activeManifest: [CourseManifestItem]
+            if let range = obstacleRange {
+                let filtered = manifest.filter { range.contains($0.number) }
+                activeManifest = filtered.isEmpty ? manifest : filtered
+            } else {
+                activeManifest = manifest
+            }
+
+            if let jsonData = try? JSONEncoder().encode(activeManifest),
+               let jsonString = String(data: jsonData, encoding: .utf8) {
+                sections.append("""
+                ### Verified Course Obstacle Manifest (Ground Truth Sequence)
+                Use this handler-verified obstacle sequence and spatial notes (along with the attached course map image if present) to track the dog continuously through the active sequence:
+                \(jsonString)
+                """)
+            }
         } else {
             sections.append("""
             ### Course Sequence
